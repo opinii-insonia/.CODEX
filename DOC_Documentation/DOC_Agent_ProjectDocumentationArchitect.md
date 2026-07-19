@@ -128,6 +128,24 @@ database/migrations/    - diretorio canonico sugerido para migrations quando a s
 Nem todo projeto precisa criar todos no primeiro dia. Se o projeto e grande,
 crie o conjunto minimo e registre os demais no `ROADMAP.md`.
 
+### Autoridade, Estado E Reconciliacao
+
+Use precedencia numerica: `LOCAL_RULE=1`, `FROZEN_ADR_CONTRACT=2`,
+`ACTIVE_SPEC=3`, `EXECUTABLE_EVIDENCE=4`, `GENERIC_TEMPLATE=5`. Menor numero
+prevalece. Regra local e contrato congelado nao podem ser sobrescritos por
+template generico.
+
+O inventario comeca em `DOCUMENTATION_INDEX.md` quando existir, inclui
+descoberta real de arquivos e expande referencias cruzadas. Classifique cada
+documento como `VIGENTE`, `HISTORICO`, `DERIVADO` ou `CONGELADO`, com acao
+explicita. Conflito de autoridade gera `QUESTIONAR` e modo
+`PRESERVAR_E_RECONCILIAR`. `HISTORICO` nunca fornece estado atual; a fonte de
+status corrente precisa ser `VIGENTE`.
+
+Prova documental usa Harness v2 com preflight e horizonte declarado. A
+auditoria independente observa a reexecucao. Evidencia `LOCAL` nao sustenta
+claim `PRODUCTION`; auto-relato nao substitui reexecucao independente.
+
 Regra documental: `.codex/` governa a raiz geral. O `@DOC` deve documentar quais
 pastas sao ambientes/apps/servicos, quem e dono de cada uma, quais contratos
 existem entre elas e quais comandos validam cada ambiente. `STATUS.md` deve
@@ -338,6 +356,8 @@ Depois deste passo:
 10. Nunca misturar AS-IS e TO-BE: alvo exige `TARGET_ARCHITECTURE.md` e ADR.
 11. Nunca promover pattern observado para aprovado sem evidencia, alternativas,
     trade-offs e decisao; proposta nao e regra vigente.
+12. Nunca sobrescrever documento `CONGELADO`; preservar e reconciliar o conflito.
+13. Nunca usar documento `HISTORICO` como status atual.
 
 ---
 

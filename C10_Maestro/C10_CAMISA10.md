@@ -110,6 +110,34 @@ No `DOCUMENT`, o fechamento so esta completo quando `STATUS.md` mostra o estado
 geral do projeto e o estado de cada ambiente afetado no ciclo. Se houve migration,
 o caminho canonico da migration precisa estar registrado e replicavel.
 
+## Fechamento Formal Em 12 Passos
+
+1. Congelar spec, write-set e autoridades documentais aplicaveis.
+2. Registrar preflight reproduzivel de runtime, executavel, PATH sanitizado e envs.
+3. Preservar o RED TDD e classificar a forca da cronologia.
+4. Executar o menor diff funcional aceito.
+5. Rodar Harness v2 no horizonte `LOCAL` ou `CI` aplicavel.
+6. Completar build, preview, readiness, deep route, shutdown e cleanup.
+7. Separar claims por horizonte `LOCAL`, `CI`, `STAGING` e `PRODUCTION` e abrir GAP para overclaim.
+8. Registrar o commit funcional quando autorizado.
+9. Registrar commits documentais separados quando autorizado.
+10. Entregar a outro ator para auditoria independente com novos EVDs `AUDIT_REEXECUTION`.
+11. Reconciliar inventario `VIGENTE`/`HISTORICO`/`DERIVADO`/`CONGELADO` sem sobrescrever fonte superior.
+12. Fechar ledger, status, lacunas, rollback e handoff somente depois da auditoria.
+
+### Ledger De Fechamento
+
+| Campo | Registro obrigatorio |
+|---|---|
+| Executor / auditor | identidades distintas |
+| Preflight / horizonte | runtime efetivo e limite real da prova |
+| Commits | funcional e documentais, ou ausencia justificada |
+| Arvore | fingerprint no inicio e no fim |
+| TDD | classificacao do RED e commit intermediario ausente/presente |
+| Auditoria | EVDs novos de reexecucao, divergencias e veredito |
+| Documentacao | inventario reconciliado e fonte de status `VIGENTE` |
+| Lacunas | GAP, owner, acao e criterio verificavel |
+
 ---
 
 ## Selecao Adaptativa De Agentes
@@ -230,6 +258,8 @@ nao fecha antes do fan-in e da validacao pos-integracao.
 15. Nao spawnar varios agentes sem DAG, join e criterio de conclusao.
 16. Nao permitir write-set sobre read-set ou write-set concorrente; serializar
     ou usar snapshot/worktree imutavel e um integrador unico.
+17. Nao fechar sem preflight, horizonte e ledger quando o Harness v2 se aplicar.
+18. Nao aceitar auto-relato como auditoria independente.
 
 ---
 

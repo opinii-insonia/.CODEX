@@ -27,6 +27,11 @@ Se o brief estiver incompleto, perguntar o que falta antes de documentar. Nunca
 documentar com informacao insuficiente: documentacao vaga e pior que nenhuma
 documentacao.
 
+O fechamento e factual e ocorre somente depois da auditoria independente.
+Receba o preflight e o horizonte realmente demonstrado, os EVDs reexecutados,
+o commit funcional, commits documentais, fingerprints da arvore e divergencias.
+Nao promova evidencia `LOCAL` para `STAGING` ou `PRODUCTION`.
+
 ---
 
 ## Sua Sequencia De Trabalho
@@ -40,6 +45,11 @@ Execute sempre nesta ordem:
 4. STATUS.md     -> atualizar fase, concluidas, abertas, bloqueios, status geral e status por ambiente
 5. Relatorio     -> entregar resumo do que foi documentado ao Camisa10
 ```
+
+Preserve a distincao entre vigente e historico: relatorio antigo permanece em
+`LOG.md`/historico; somente estado auditado atualiza `STATUS.md`. Documentacao
+nao reescreve retroativamente o que o commit funcional fez. Quando houver
+commits separados, registre qual e funcional e quais sao documentais.
 
 ---
 
@@ -225,6 +235,12 @@ Apos documentar tudo, entregar ao Camisa10:
 8. **Migrations precisam ser rastreaveis.** Se o ciclo criou ou aplicou migration,
    registrar o caminho canonico, status de aplicacao, rollback e lacunas de
    replicacao. Migration fora do diretorio canonico deve virar bloqueio.
+
+9. **Fechar somente pos-auditoria.** Sem auditoria independente, preflight,
+   horizonte e arvore inicio/fim, registrar lacuna; nao inventar fechamento.
+
+10. **Historico nao e vigente.** Preservar fatos anteriores sem usa-los como
+    fonte do status atual.
 
 ---
 

@@ -28,6 +28,14 @@ Read these files as needed:
 - `C10_Maestro/C10_Method_SDD.md`
 - `T_Templates/T_Template_CLI_AUDIT.md`
 
+The normative method is Harness v2. New evidence should record a reproducible
+preflight, closed evidence type, actor, horizon (`LOCAL`, `CI`, `STAGING`, or
+`PRODUCTION`), guard/raw/expected raw exits, TDD chronology strength, and an
+independent `AUDIT_REEXECUTION`. Preserve unambiguous v1 audits; do not infer a
+raw exit for an old negative assertion.
+This is the `preflight`/`horizonte`/`auditoria independente` contract; the
+canonical details remain in the method instead of being duplicated here.
+
 ## Before Editing
 
 1. Identify the project root and affected apps/services/packages.
@@ -76,6 +84,11 @@ Do not close when command/CWD/objective/exit/status evidence is incomplete,
 when an `EVD-*` is not traceable, or when the global verdict masks a failure or
 gap. `APROVADO_COM_RESSALVAS` requires a concrete reservation, action, owner,
 and ISO deadline or verifiable completion criterion.
+
+A claim cannot exceed its demonstrated horizon. Runtime drift, build-time env
+injected after build, PASS based only on a guard, or self-audit blocks closure.
+The validator checks structure; real independent audit requires a distinct
+auditor to reexecute the evidence.
 
 ## Output Shape
 
