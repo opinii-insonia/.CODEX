@@ -35,6 +35,91 @@ aceite.
 
 ---
 
+## Contrato Versionado
+
+- `Harness version` ausente ou igual a `1` usa o contrato v1 existente.
+- `Harness version: 2` ativa o schema fechado v2 deste metodo.
+- v1 nao ambiguo continua valido. v1 que identifica semanticamente uma
+  `ASSERT_NEGATIVA` ou `negative assertion` sem raw exit e rejeitado.
+- O parser valida texto Markdown; nunca executa comandos registrados.
+
+No v2, cada evidencia declara `Tipo`, `Ator/papel`, `Horizonte`,
+`guard_exit`, `raw_exit`, `expected_raw_exit`, `Resultado` e observacao.
+Os tipos fechados sao `COMANDO`, `ASSERT_POSITIVA`, `ASSERT_NEGATIVA`,
+`AUDIT_REEXECUTION`, `PREVIEW_STEP` e `CLEANUP`.
+
+| Tipo | PASS valido |
+|---|---|
+| `COMANDO`, `ASSERT_POSITIVA`, `PREVIEW_STEP` | `guard_exit=0` e `raw_exit=expected_raw_exit=0` |
+| `ASSERT_NEGATIVA` | `guard_exit=0` e `raw_exit=expected_raw_exit=1` |
+| `AUDIT_REEXECUTION` | novo EVD, ator distinto, referencia e tipo originais, mesmos exits verdadeiros |
+| `CLEANUP` | `0/0/0`; ou `guard_exit=0` e raw/expected `143`, somente deliberado, isolado e com processo ausente |
+
+PASS nunca depende somente do guard. `raw_exit >= 2` e erro operacional, nao
+prova de ausencia. Mismatch entre raw e expected reprova. O exit 143 nao e
+excecao geral: vale apenas em `CLEANUP` depois de readiness e assertions PASS.
+
+## Preflight Reproduzivel
+
+Antes da prova, o v2 registra:
+
+- OS e shell reais;
+- runtime pinado e efetivo;
+- identidade sanitizada do executavel;
+- origem/prioridade sanitizada no PATH, nunca o PATH bruto;
+- package manager efetivo;
+- envs de build e runtime somente por `Nome`, `Fonte`, `Escopo`, `Status` e
+  disponibilidade, nunca por valor.
+
+Drift entre pin, executavel ou PATH invalida a prova ate uma execucao filha
+reproduzivel demonstrar o runtime correto. Variavel build-time injetada depois
+do build nao prova o artefato. Secret, valor de env, PATH bruto, ANSI, C0/C1,
+bidi ou NUL nunca entram no audit.
+
+## Horizontes De Evidencia
+
+Toda prova declara um horizonte fechado: `LOCAL`, `CI`, `STAGING` ou
+`PRODUCTION`. Evidencia de horizonte inferior nao sustenta claim superior;
+o excesso vira `GAP-*` estruturado. Preview local prova preview local, nao
+deploy ou comportamento de production.
+
+## Ciclo Preview
+
+Quando houver preview, registrar separadamente build, executavel, PID,
+readiness, deep route, entry, asset, shutdown e cleanup. O processo precisa
+estar ausente depois do cleanup. Assertion e cleanup nao podem compartilhar a
+mesma semantica de exit.
+
+## Forca Da Cronologia TDD
+
+Classifique o vermelho como `PRESENCIADA`,
+`REGISTRADA_CONTEMPORANEAMENTE`, `PLAUSIVEL_RETROSPECTIVA` ou `NAO_PROVADA`.
+Somente as duas primeiras sustentam cronologia provada. Declare quando nao
+existe commit intermediario; relato retrospectivo nunca e promovido a fato.
+
+## Auditoria Independente
+
+Registre executor, auditor distinto, commit funcional, commits documentais,
+arvore no inicio/fim e divergencias. O auditor cria EVD novo do tipo
+`AUDIT_REEXECUTION`; reutilizar o EVD do executor ou apenas reler o auto-relato
+nao e independencia. O validator comprova coerencia estrutural. O WorkAuditor
+comprova independencia real reexecutando comandos e observando exits.
+
+## Autoridade Documental
+
+A precedencia numerica e: `LOCAL_RULE=1`, `FROZEN_ADR_CONTRACT=2`,
+`ACTIVE_SPEC=3`, `EXECUTABLE_EVIDENCE=4`, `GENERIC_TEMPLATE=5`. Menor numero
+tem maior autoridade.
+
+O inventario parte de `DOCUMENTATION_INDEX` quando existir, expande por
+descoberta de arquivos e referencias cruzadas e classifica cada item como
+`VIGENTE`, `HISTORICO`, `DERIVADO` ou `CONGELADO`. Conflito em que fonte de
+menor autoridade tenta sobrescrever a maior gera `QUESTIONAR` e modo
+`PRESERVAR_E_RECONCILIAR`. Documento `HISTORICO` nunca fornece status atual;
+`STATUS` usado como estado presente deve ser `VIGENTE`.
+
+---
+
 ## Ordem Recomendada
 
 1. Descobrir scripts reais: `package.json`, `Makefile`, `pyproject.toml`,

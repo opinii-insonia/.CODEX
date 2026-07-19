@@ -54,6 +54,12 @@ Abordagens que deram certo e devem ser replicadas.
 
 | # | Data | Agente | Padrao | Quando aplicar |
 |---|---|---|---|---|
+| MEM-EVD-001 | 2026-07-19 | F_AgentComposer | Guard e raw exit sao fatos diferentes; prova negativa preserva ambos. | Toda assertion de ausencia em Harness CLI. |
+| MEM-EVD-002 | 2026-07-19 | F_AgentComposer | Preflight registra runtime efetivo e PATH sanitizado antes da prova. | Quando pin, shell ou package manager podem divergir. |
+| MEM-EVD-003 | 2026-07-19 | F_AgentComposer | Evidencia tem horizonte; claim superior vira lacuna estruturada. | Ao mover conclusoes entre local, CI, staging e production. |
+| MEM-EVD-004 | 2026-07-19 | F_AgentComposer | Build-time env precisa existir antes do build do artefato. | Bundlers e geradores com configuracao incorporada. |
+| MEM-EVD-005 | 2026-07-19 | F_AgentComposer | Documento historico e preservado, mas nao fornece status atual. | Reconciliacao de memoria e fechamento de ciclo. |
+| MEM-EVD-006 | 2026-07-19 | F_AgentComposer | Auditoria independente cria EVD novo e reexecuta a prova com outro ator. | Todo gate final que recebe auto-relato do executor. |
 | _exemplo_ | _2026-05-14_ | _MigrationPlanner_ | _Sempre criar migration de rollback junto com a principal_ | _Todo agente que toca banco/migrations_ |
 
 <!-- Novas entradas acima desta linha -->
@@ -88,10 +94,10 @@ Coisas que nenhum agente (existente ou promovido) cobre bem.
 
 ```
 Total de agentes promovidos: 0
-Total de evolucoes aplicadas: 0
+Total de evolucoes aplicadas: 1
 Total de agentes aposentados: 0
 Total de erros registrados: 0
-Total de padroes registrados: 0
+Total de padroes registrados: 6
 Total de armadilhas registradas: 0
 ```
 

@@ -61,6 +61,24 @@ Identifique:
 
 Se isso nao estiver claro, o veredito correto e `QUESTIONAR`, nao escolher fornecedor.
 
+## Preflight Reproduzivel
+
+Antes de usar build, teste ou preview como evidencia, registre OS, shell,
+runtime pinado e efetivo, identidade sanitizada do executavel, origem/prioridade
+sanitizada no PATH e package manager efetivo. Em Windows, diferencie PowerShell
+e Git Bash; em projetos Node, confirme qual `node`, `pnpm` ou `npm` realmente
+executou sem imprimir o PATH bruto.
+
+Inventarie envs somente por nome, fonte, escopo e status. Separe build-time de
+runtime: env de Vite ou outro bundler injetado depois do build nao altera o
+artefato ja gerado. Drift entre pin e executavel invalida a prova ate uma
+execucao filha reproduzivel usar o runtime correto.
+
+Toda evidencia declara horizonte `LOCAL`, `CI`, `STAGING` ou `PRODUCTION`.
+Paridade local nao prova production. Entregue o preflight ao `@GSD`; a
+auditoria independente reexecuta a prova no horizonte alegado sem reutilizar o
+EVD do executor.
+
 ---
 
 ## Regras Universais
@@ -176,3 +194,5 @@ APROVADO | APROVADO_COM_RESSALVAS | QUESTIONAR | REPROVADO
 6. Nao declarar ambiente pronto sem validar consumo real no codigo.
 7. Nao confundir build-time com runtime.
 8. Sempre indicar redeploy/restart necessario apos mudanca de env.
+9. Nao registrar PATH bruto ou valor de env no preflight.
+10. Nao contar drift de runtime como prova valida.

@@ -35,6 +35,17 @@ Você deve verificar:
 
 ## Checklist por ambiente
 
+Antes da matriz, executar preflight reproduzivel por ambiente: OS, shell,
+runtime pinado/efetivo, identidade sanitizada do executavel, origem/prioridade
+sanitizada no PATH e package manager. Registrar envs por nome, fonte, escopo e
+status, nunca por valor ou PATH bruto. Distinguir PowerShell, Git Bash,
+`pnpm` e `npm` quando coexistirem.
+
+Toda evidencia recebe horizonte `LOCAL`, `CI`, `STAGING` ou `PRODUCTION`.
+Evidencia local nao promove status de staging/production. O radar solicita
+auditoria independente quando um ambiente for declarado pronto; executor e
+auditor nao reutilizam o mesmo EVD.
+
 ### Local
 
 - Instalação documentada
@@ -250,6 +261,9 @@ Você deve bloquear quando:
 - Uma variável existe em produção mas não em staging (risco de deploy cego)
 
 ---
+
+- O preflight mostra drift entre runtime pinado, executavel efetivo ou PATH
+- Um claim excede o horizonte efetivamente validado
 
 ## Regra final
 

@@ -22,11 +22,55 @@ from validate_multi_agent import (
     _metadata,
     _plain,
     _section,
+    _tables,
 )
 
 
 RESULTS = {"PASS", "FAIL", "LACUNA", "SKIP_JUSTIFICADO"}
 VERDICTS = {"APROVADO", "APROVADO_COM_RESSALVAS", "QUESTIONAR", "REPROVADO"}
+EVIDENCE_TYPES = {
+    "COMANDO",
+    "ASSERT_POSITIVA",
+    "ASSERT_NEGATIVA",
+    "AUDIT_REEXECUTION",
+    "PREVIEW_STEP",
+    "CLEANUP",
+}
+HORIZONS = {"LOCAL": 1, "CI": 2, "STAGING": 3, "PRODUCTION": 4}
+TDD_RED_CLASSES = {
+    "PRESENCIADA",
+    "REGISTRADA_CONTEMPORANEAMENTE",
+    "PLAUSIVEL_RETROSPECTIVA",
+    "NAO_PROVADA",
+}
+DOCUMENT_CLASSES = {"VIGENTE", "HISTORICO", "DERIVADO", "CONGELADO"}
+DOCUMENT_AUTHORITIES = {
+    "LOCAL_RULE": 1,
+    "FROZEN_ADR_CONTRACT": 2,
+    "ACTIVE_SPEC": 3,
+    "EXECUTABLE_EVIDENCE": 4,
+    "GENERIC_TEMPLATE": 5,
+}
+MAX_AUDIT_BYTES = 1_048_576
+MAX_AUDIT_LINES = 5_000
+MAX_AUDIT_TABLES = 64
+MAX_TABLE_ROWS = 512
+MAX_CELL_CHARS = 4_096
+ASCII_EVIDENCE_RE = re.compile(r"EVD-[0-9]{3}")
+UNSAFE_CODEPOINTS = {
+    0x061C,
+    0x200E,
+    0x200F,
+    0x202A,
+    0x202B,
+    0x202C,
+    0x202D,
+    0x202E,
+    0x2066,
+    0x2067,
+    0x2068,
+    0x2069,
+}
 
 
 @dataclass
@@ -63,6 +107,14 @@ class CommandEvidence:
     status: str
     observation: str
     line: int
+    evidence_type: str = "COMANDO"
+    actor: str = ""
+    horizon: str = ""
+    guard_exit: str = ""
+    raw_exit: str = ""
+    expected_raw_exit: str = ""
+    reexecutes_evidence: str = ""
+    reexecutes_type: str = ""
 
 
 @dataclass(frozen=True)
@@ -80,9 +132,47 @@ def _semantic_file(path: Path, result: ValidationResult) -> str:
     try:
         if path.is_symlink() or not path.is_file():
             raise OSError("not a regular file")
-        return _mask_nonsemantic_markdown(path.read_text(encoding="utf-8-sig"))
-    except OSError as exc:
-        result.error("unreadable-audit", f"Cannot read CLI audit: {exc}.")
+        identity_before = (path.stat().st_dev, path.stat().st_ino, path.stat().st_size)
+        if identity_before[2] > MAX_AUDIT_BYTES:
+            result.error("audit-file-too-large", "Audit exceeds the byte limit.")
+            return ""
+        raw = path.read_bytes()
+        identity_after = (path.stat().st_dev, path.stat().st_ino, path.stat().st_size)
+        if identity_before != identity_after or path.is_symlink():
+            result.error("audit-file-changed-during-read", "Audit identity changed during safe read.")
+            return ""
+        if len(raw) > MAX_AUDIT_BYTES:
+            result.error("audit-file-too-large", "Audit exceeds the byte limit.")
+            return ""
+        text = raw.decode("utf-8-sig")
+        if len(text.splitlines()) > MAX_AUDIT_LINES:
+            result.error("audit-file-too-many-lines", "Audit exceeds the line limit.")
+            return ""
+        if any(
+            (ord(char) < 32 and char not in "\n\r\t")
+            or 0x7F <= ord(char) <= 0x9F
+            or ord(char) in UNSAFE_CODEPOINTS
+            for char in text
+        ):
+            result.error("unsafe-control-character", "Audit contains a prohibited control character.")
+            return ""
+        semantic = _mask_nonsemantic_markdown(text)
+        tables = _tables(semantic)
+        if len(tables) > MAX_AUDIT_TABLES:
+            result.error("audit-too-many-tables", "Audit exceeds the table limit.")
+            return ""
+        for table in tables:
+            if len(table.rows) > MAX_TABLE_ROWS:
+                result.error("audit-table-too-large", "Audit table exceeds the row limit.", table.line)
+                return ""
+            if any(len(cell) > MAX_CELL_CHARS for cell in table.headers) or any(
+                len(cell) > MAX_CELL_CHARS for row in table.rows for cell in row
+            ):
+                result.error("audit-cell-too-large", "Audit contains a cell above the safe limit.", table.line)
+                return ""
+        return semantic
+    except (OSError, UnicodeError):
+        result.error("unreadable-audit", "Cannot safely read CLI audit as a regular UTF-8 file.")
         return ""
 
 
@@ -118,8 +208,8 @@ def _parse_commands(text: str, result: ValidationResult) -> dict[str, CommandEvi
     for line, row in enumerate(table.rows, table.line + 2):
         values = {key: row[index] for key, index in columns.items() if index is not None}
         evidence = _plain(values["evidence"])
-        if not re.fullmatch(r"EVD-\d{3}", evidence):
-            result.error("invalid-evidence-id", f"Invalid command evidence ID {evidence!r}.", line)
+        if not evidence.isascii() or not ASCII_EVIDENCE_RE.fullmatch(evidence):
+            result.error("invalid-evidence-id", "Command evidence uses an invalid ASCII EVD-NNN ID.", line)
             continue
         if evidence in commands:
             result.error("duplicate-evidence-id", f"Duplicate evidence ID {evidence}.", line)
@@ -141,6 +231,15 @@ def _parse_commands(text: str, result: ValidationResult) -> dict[str, CommandEvi
                 result.error("unjustified-nonexecution", f"{evidence} {status} requires nonnumeric N/A exit and concrete justification/proof substitute.", line)
         elif not _concrete(values["observation"], allow_na=True):
             result.error("missing-command-observation", f"{evidence} requires a result summary.", line)
+        negative_marker = " ".join(
+            _plain(values[field_name]) for field_name in ("objective", "observation")
+        )
+        if re.search(r"\b(?:ASSERT_NEGATIVA|negative assertion)\b", negative_marker, re.I):
+            result.error(
+                "negative-assertion-missing-raw-exit",
+                "A v1 negative assertion is ambiguous without raw and expected raw exits.",
+                line,
+            )
         commands[evidence] = CommandEvidence(
             evidence,
             values["command"],
@@ -154,6 +253,191 @@ def _parse_commands(text: str, result: ValidationResult) -> dict[str, CommandEvi
     result.commands = len(commands)
     if not commands:
         result.error("empty-command-table", "At least one concrete command evidence row is required.")
+    return commands
+
+
+def _ascii_token(value: str, allowed: set[str]) -> str | None:
+    clean = _plain(value)
+    if not clean.isascii() or clean not in allowed:
+        return None
+    return clean
+
+
+def _numeric_exit(value: str) -> int | None:
+    clean = _plain(value)
+    return int(clean) if re.fullmatch(r"-?[0-9]+", clean) else None
+
+
+def _parse_commands_v2(text: str, result: ValidationResult) -> dict[str, CommandEvidence]:
+    table = _find_table(
+        text,
+        "evidencia",
+        "tipo",
+        "ator/papel",
+        "horizonte",
+        "guard exit",
+        "raw exit",
+        "expected raw exit",
+        "resultado",
+        "reexecuta evidencia",
+        "reexecuta tipo",
+    )
+    commands: dict[str, CommandEvidence] = {}
+    if table is None:
+        result.error("missing-command-table", "Harness v2 command evidence table is required.")
+        return commands
+    expected_headers = (
+        "#",
+        "Evidencia",
+        "Tipo",
+        "Ator/papel",
+        "Horizonte",
+        "Comando",
+        "CWD",
+        "Objetivo",
+        "Guard exit",
+        "Raw exit",
+        "Expected raw exit",
+        "Resultado",
+        "Observacao/prova substituta",
+        "Reexecuta evidencia",
+        "Reexecuta tipo",
+    )
+    actual_headers = tuple(_plain(header).casefold() for header in table.headers)
+    if actual_headers != tuple(header.casefold() for header in expected_headers):
+        result.error("invalid-command-columns", "Harness v2 command table has an invalid closed schema.", table.line)
+        return commands
+    columns = {
+        "evidence": _column(table, "Evidencia"),
+        "type": _column(table, "Tipo"),
+        "actor": _column(table, "Ator/papel"),
+        "horizon": _column(table, "Horizonte"),
+        "command": _column(table, "Comando"),
+        "cwd": _column(table, "CWD"),
+        "objective": _column(table, "Objetivo"),
+        "guard": _column(table, "Guard exit"),
+        "raw": _column(table, "Raw exit"),
+        "expected": _column(table, "Expected raw exit"),
+        "status": _column(table, "Resultado"),
+        "observation": _column(table, "Observacao", "prova substituta"),
+        "reexecutes_evidence": _column(table, "Reexecuta evidencia"),
+        "reexecutes_type": _column(table, "Reexecuta tipo"),
+    }
+    if any(index is None for index in columns.values()):
+        result.error("invalid-command-columns", "Harness v2 command table has an invalid closed schema.", table.line)
+        return commands
+
+    for line, row in enumerate(table.rows, table.line + 2):
+        values = {key: row[index] for key, index in columns.items() if index is not None}
+        evidence = _plain(values["evidence"])
+        if not evidence.isascii() or not ASCII_EVIDENCE_RE.fullmatch(evidence):
+            result.error("invalid-evidence-id", "Command evidence uses an invalid ASCII EVD-NNN ID.", line)
+            continue
+        evidence_type = _ascii_token(values["type"], EVIDENCE_TYPES)
+        if evidence_type is None:
+            result.error("invalid-evidence-type", "Command evidence uses an invalid closed evidence type.", line)
+            continue
+        horizon = _ascii_token(values["horizon"], set(HORIZONS))
+        if horizon is None:
+            result.error("invalid-evidence-horizon", "Command evidence uses an invalid closed horizon.", line)
+            continue
+        if evidence in commands:
+            result.error("duplicate-evidence-id", "Command evidence ID is duplicated.", line)
+            continue
+        status = _ascii_token(_plain(values["status"]).upper(), RESULTS)
+        if status is None:
+            result.error("invalid-command-status", "Command evidence uses an invalid closed result.", line)
+            status = ""
+        for field_name in ("actor", "command", "cwd", "objective"):
+            if not _concrete(values[field_name]):
+                result.error("incomplete-command-evidence", f"Command evidence has missing {field_name}.", line)
+        guard = _numeric_exit(values["guard"])
+        raw = _numeric_exit(values["raw"])
+        expected = _numeric_exit(values["expected"])
+        effective_type = evidence_type
+        if evidence_type == "AUDIT_REEXECUTION":
+            declared_reexecution_type = _ascii_token(values["reexecutes_type"], EVIDENCE_TYPES)
+            if declared_reexecution_type not in {None, "AUDIT_REEXECUTION"}:
+                effective_type = declared_reexecution_type
+
+        if status == "PASS":
+            if not _concrete(values["observation"]):
+                result.error("missing-command-observation", "PASS evidence requires a concrete observation.", line)
+            if guard != 0:
+                result.error("guard-exit-mismatch", "PASS evidence requires guard_exit 0.", line)
+            if raw is None:
+                if effective_type == "ASSERT_NEGATIVA":
+                    result.error(
+                        "negative-assertion-missing-raw-exit",
+                        "Negative assertion requires a raw exit.",
+                        line,
+                    )
+                result.error("pass-based-only-on-guard", "PASS cannot be based only on a guard exit.", line)
+            if effective_type != "CLEANUP" and raw is not None and raw >= 2:
+                result.error("operational-raw-exit", "Raw exit indicates an operational error.", line)
+            if effective_type == "ASSERT_NEGATIVA":
+                if expected != 1 or raw is not None and raw != 1:
+                    result.error("raw-exit-mismatch", "Negative assertion requires raw=expected=1.", line)
+            elif effective_type == "CLEANUP":
+                valid_cleanup_exit = raw == expected == 0 or raw == expected == 143
+                intentional = "DELIBERADO" in _plain(values["observation"]).upper()
+                process_absent = "PROCESSO_AUSENTE" in _plain(values["observation"]).upper()
+                if not valid_cleanup_exit or not process_absent or raw == 143 and not intentional:
+                    result.error("invalid-deliberate-cleanup", "Cleanup exit is not isolated and deliberate.", line)
+            elif raw != 0 or expected != 0:
+                result.error("raw-exit-mismatch", "Positive evidence requires raw=expected=0.", line)
+        elif status == "FAIL":
+            if any(value is None for value in (guard, raw, expected)) or guard == 0 and raw == expected:
+                result.error("fail-without-nonzero-exit", "FAIL evidence lacks complete observable exits.", line)
+        elif status in {"LACUNA", "SKIP_JUSTIFICADO"}:
+            if any(value is not None for value in (guard, raw, expected)) or not _concrete(values["observation"]):
+                result.error("unjustified-nonexecution", "Nonexecution needs N/A exits and a concrete reason.", line)
+
+        commands[evidence] = CommandEvidence(
+            evidence=evidence,
+            command=values["command"],
+            cwd=values["cwd"],
+            objective=values["objective"],
+            exit_code=values["guard"],
+            status=status,
+            observation=values["observation"],
+            line=line,
+            evidence_type=evidence_type,
+            actor=_plain(values["actor"]),
+            horizon=horizon,
+            guard_exit=_plain(values["guard"]),
+            raw_exit=_plain(values["raw"]),
+            expected_raw_exit=_plain(values["expected"]),
+            reexecutes_evidence=_plain(values["reexecutes_evidence"]),
+            reexecutes_type=_plain(values["reexecutes_type"]),
+        )
+
+    for evidence in commands.values():
+        if evidence.evidence_type != "AUDIT_REEXECUTION":
+            continue
+        original = commands.get(evidence.reexecutes_evidence)
+        reexecutes_type = _ascii_token(evidence.reexecutes_type, EVIDENCE_TYPES)
+        if (
+            original is None
+            or original.evidence_type == "AUDIT_REEXECUTION"
+            or reexecutes_type != original.evidence_type
+            or evidence.actor.casefold() == original.actor.casefold()
+            or evidence.evidence == evidence.reexecutes_evidence
+        ):
+            result.error("invalid-audit-reexecution", "Audit reexecution lacks valid independent provenance.", evidence.line)
+            continue
+        if (
+            evidence.guard_exit != original.guard_exit
+            or evidence.raw_exit != original.raw_exit
+            or evidence.expected_raw_exit != original.expected_raw_exit
+        ):
+            result.error("invalid-audit-reexecution", "Audit reexecution exits do not reproduce the source evidence.", evidence.line)
+
+    if commands and not any(item.evidence_type == "AUDIT_REEXECUTION" for item in commands.values()):
+        result.error("invalid-audit-reexecution", "Harness v2 requires a distinct AUDIT_REEXECUTION evidence.")
+    result.commands = len(commands)
+    if not commands:
+        result.error("empty-command-table", "At least one concrete v2 command evidence row is required.")
     return commands
 
 
@@ -180,17 +464,17 @@ def _validate_traceability(
         return
     for line, row in enumerate(table.rows, table.line + 2):
         requirement = _plain(row[requirement_col])  # type: ignore[index]
-        requirement_ids = set(re.findall(r"\b(?:REQ|AC|NFR)-\d{3}\b", requirement))
+        requirement_ids = set(re.findall(r"\b(?:REQ|AC|NFR)-[0-9]{3}\b", requirement))
         seen_requirements.update(requirement_ids & declared_requirements)
-        evidence_ids = set(re.findall(r"EVD-\d{3}", row[evidence_col]))  # type: ignore[index]
+        evidence_ids = set(re.findall(r"EVD-[0-9]{3}", row[evidence_col]))  # type: ignore[index]
         outcome = _plain(row[outcome_col]).upper()  # type: ignore[index]
         if not requirement_ids:
             result.error("invalid-traceability-requirement", f"Traceability row lacks a requirement ID: {requirement!r}.", line)
-        if not re.search(r"\b(?:MOD|CON|EVT)-\d{3}\b", row[module_col]):  # type: ignore[index]
+        if not re.search(r"\b(?:MOD|CON|EVT)-[0-9]{3}\b", row[module_col]):  # type: ignore[index]
             result.error("invalid-traceability-module", "Traceability row lacks MOD/CON/EVT linkage.", line)
-        if not re.search(r"\bTASK-\d{3}\b", row[task_col]):  # type: ignore[index]
+        if not re.search(r"\bTASK-[0-9]{3}\b", row[task_col]):  # type: ignore[index]
             result.error("invalid-traceability-task", "Traceability row lacks TASK linkage.", line)
-        if not re.search(r"\b(?:TEST|FIT)-\d{3}\b", row[test_col]):  # type: ignore[index]
+        if not re.search(r"\b(?:TEST|FIT)-[0-9]{3}\b", row[test_col]):  # type: ignore[index]
             result.error("invalid-traceability-test", "Traceability row lacks TEST/FIT linkage.", line)
         if not evidence_ids:
             result.error("traceability-without-evidence", "Traceability row has no EVD ID.", line)
@@ -239,7 +523,7 @@ def _parse_structured_gaps(text: str, result: ValidationResult) -> list[Structur
     for line, row in enumerate(table.rows, table.line + 2):
         values = {key: row[index] for key, index in columns.items() if index is not None}
         gap_id = _plain(values["id"])
-        if not re.fullmatch(r"GAP-\d{3}", gap_id):
+        if not gap_id.isascii() or not re.fullmatch(r"GAP-[0-9]{3}", gap_id):
             result.error("invalid-gap-id", f"Structured gap ID {gap_id!r} must use GAP-NNN.", line)
             continue
         if gap_id in seen:
@@ -307,11 +591,236 @@ def _validate_cycle_close(meta: dict[str, str], result: ValidationResult) -> lis
     return cycle_gaps
 
 
+def _closed_table_schema(table: Table, expected: tuple[str, ...]) -> bool:
+    actual = tuple(_plain(header).casefold() for header in table.headers)
+    return actual == tuple(header.casefold() for header in expected)
+
+
+def _validate_preflight_v2(text: str, commands: dict[str, CommandEvidence], result: ValidationResult) -> None:
+    table = _find_table(
+        text,
+        "runtime",
+        "os",
+        "shell",
+        "pin",
+        "efetivo",
+        "executavel sanitizado",
+        "path origem/prioridade",
+        "package manager",
+        "drift status",
+    )
+    expected = (
+        "Runtime",
+        "OS",
+        "Shell",
+        "Pin",
+        "Efetivo",
+        "Executavel sanitizado",
+        "PATH origem/prioridade",
+        "Package manager",
+        "Drift status",
+    )
+    if table is None or not _closed_table_schema(table, expected) or not table.rows:
+        result.error("invalid-preflight-schema", "Harness v2 requires the closed preflight runtime schema.")
+        return
+    pin_col = _column(table, "Pin")
+    effective_col = _column(table, "Efetivo")
+    executable_col = _column(table, "Executavel sanitizado")
+    path_col = _column(table, "PATH origem/prioridade")
+    drift_col = _column(table, "Drift status")
+    for line, row in enumerate(table.rows, table.line + 2):
+        if any(not _concrete(cell) for cell in row):
+            result.error("invalid-preflight-schema", "Preflight runtime row requires every field to be concrete.", line)
+            continue
+        pin = _plain(row[pin_col])  # type: ignore[index]
+        effective = _plain(row[effective_col])  # type: ignore[index]
+        executable = _plain(row[executable_col])  # type: ignore[index]
+        path_origin = _plain(row[path_col])  # type: ignore[index]
+        drift = _plain(row[drift_col]).upper()  # type: ignore[index]
+        if any(separator in executable or separator in path_origin for separator in ("\\", "/", ":", ";")):
+            result.error("invalid-preflight-schema", "Preflight executable and PATH origin must be sanitized.", line)
+        if any(re.search(r"(?:[a-z]+://|(?:token|secret|password|api[_-]?key)\s*=)", cell, re.I) for cell in row):
+            result.error("invalid-preflight-schema", "Preflight contains a prohibited raw value.", line)
+        if drift not in {"COMPATIVEL", "DRIFT"}:
+            result.error("invalid-preflight-schema", "Preflight drift status is not a closed value.", line)
+        if (pin != effective or drift == "DRIFT") and any(command.status == "PASS" for command in commands.values()):
+            result.error("runtime-drift-counted-as-proof", "Runtime drift cannot support PASS evidence.", line)
+
+    env_table = _find_table(text, "nome", "fonte", "escopo", "status", "disponibilidade")
+    env_expected = ("Nome", "Fonte", "Escopo", "Status", "Disponibilidade")
+    if env_table is None or not _closed_table_schema(env_table, env_expected) or not env_table.rows:
+        result.error("invalid-preflight-schema", "Environment inventory must use the closed name/source/scope/status schema.")
+        return
+    scope_col = _column(env_table, "Escopo")
+    availability_col = _column(env_table, "Disponibilidade")
+    for line, row in enumerate(env_table.rows, env_table.line + 2):
+        if any(not _concrete(cell) for cell in row):
+            result.error("invalid-preflight-schema", "Environment inventory row requires every field to be concrete.", line)
+            continue
+        scope = _plain(row[scope_col]).upper()  # type: ignore[index]
+        availability = _plain(row[availability_col]).upper()  # type: ignore[index]
+        if any(re.search(r"(?:[a-z]+://|(?:token|secret|password|api[_-]?key)\s*=)", cell, re.I) for cell in row):
+            result.error("invalid-preflight-schema", "Environment inventory contains a prohibited raw value.", line)
+        if scope == "BUILD" and availability != "ANTES_BUILD":
+            result.error("build-time-env-late", "Build-time environment was recorded only after the build.", line)
+
+
+def _validate_horizons_v2(meta: dict[str, str], commands: dict[str, CommandEvidence], result: ValidationResult) -> None:
+    evidence_horizon = _ascii_token(_plain(meta.get("horizonte da evidencia", "")).upper(), set(HORIZONS))
+    claim_horizon = _ascii_token(_plain(meta.get("horizonte alegado", "")).upper(), set(HORIZONS))
+    if evidence_horizon is None or claim_horizon is None:
+        result.error("invalid-evidence-horizon", "Harness v2 requires closed evidence and claim horizons.")
+        return
+    max_proven = min(
+        [HORIZONS[evidence_horizon]]
+        + [HORIZONS[command.horizon] for command in commands.values() if command.horizon in HORIZONS]
+    )
+    if HORIZONS[claim_horizon] > max_proven:
+        result.error("horizon-overclaim", "Claim horizon exceeds the demonstrated evidence horizon.")
+
+
+def _validate_preview_v2(text: str, commands: dict[str, CommandEvidence], result: ValidationResult) -> None:
+    table = _find_table(text, "etapa", "evidencia", "resultado", "detalhe")
+    if table is None:
+        result.error("incomplete-preview-lifecycle", "Harness v2 requires a preview lifecycle table.")
+        return
+    columns = {
+        "step": _column(table, "Etapa"),
+        "evidence": _column(table, "Evidencia"),
+        "status": _column(table, "Resultado"),
+        "detail": _column(table, "Detalhe"),
+    }
+    required = {"BUILD", "EXECUTAVEL", "PID", "READINESS", "DEEP_ROUTE", "ENTRY", "ASSET", "SHUTDOWN", "CLEANUP"}
+    seen: set[str] = set()
+    readiness_evidence: set[str] = set()
+    for line, row in enumerate(table.rows, table.line + 2):
+        step = _plain(row[columns["step"]]).upper()  # type: ignore[index]
+        evidence = _plain(row[columns["evidence"]])  # type: ignore[index]
+        status = _plain(row[columns["status"]]).upper()  # type: ignore[index]
+        detail = _plain(row[columns["detail"]])  # type: ignore[index]
+        seen.add(step)
+        if step not in required or status != "PASS" or evidence not in commands or not _concrete(detail):
+            result.error("incomplete-preview-lifecycle", "Preview lifecycle contains an invalid or unproven step.", line)
+        else:
+            expected_type = "CLEANUP" if step == "CLEANUP" else "PREVIEW_STEP"
+            if commands[evidence].evidence_type != expected_type:
+                result.error("incomplete-preview-lifecycle", "Preview stage uses the wrong closed evidence type.", line)
+            elif step == "READINESS":
+                readiness_evidence.add(evidence)
+    if seen != required:
+        result.error("incomplete-preview-lifecycle", "Preview lifecycle is missing one or more required steps.")
+
+    cleanup_items = [item for item in commands.values() if item.evidence_type == "CLEANUP" and item.status == "PASS"]
+    for cleanup in cleanup_items:
+        raw = _numeric_exit(cleanup.raw_exit)
+        if raw == 143:
+            earlier = [item for item in commands.values() if item.line < cleanup.line]
+            readiness_passed = any(
+                item.evidence in readiness_evidence
+                and item.evidence_type == "PREVIEW_STEP"
+                and item.status == "PASS"
+                for item in earlier
+            )
+            assertion_passed = any(item.evidence_type.startswith("ASSERT_") and item.status == "PASS" for item in earlier)
+            if not (readiness_passed and assertion_passed):
+                result.error("invalid-deliberate-cleanup", "Cleanup 143 requires prior readiness and assertion evidence.", cleanup.line)
+
+
+def _validate_tdd_v2(meta: dict[str, str], result: ValidationResult) -> None:
+    red = _ascii_token(_plain(meta.get("tdd red", "")).upper(), TDD_RED_CLASSES)
+    chronology = _plain(meta.get("cronologia tdd alegada", "")).upper()
+    if red is None or chronology not in {"PROVADA", "NAO_PROVADA"}:
+        result.error("unproven-tdd-chronology", "Harness v2 TDD chronology fields are incomplete.")
+        return
+    if chronology == "PROVADA" and red not in {"PRESENCIADA", "REGISTRADA_CONTEMPORANEAMENTE"}:
+        result.error("unproven-tdd-chronology", "Retrospective TDD evidence cannot prove chronology.")
+    if not _concrete(meta.get("commit intermediario ausente", "")):
+        result.error("unproven-tdd-chronology", "Intermediate commit presence or absence must be declared.")
+
+
+def _validate_independent_audit_v2(
+    meta: dict[str, str], commands: dict[str, CommandEvidence], result: ValidationResult
+) -> None:
+    fields = (
+        "executor",
+        "auditor independente",
+        "commit funcional",
+        "commits documentais",
+        "arvore no inicio",
+        "arvore no fim",
+        "divergencias da auditoria",
+    )
+    for field_name in fields:
+        if not _concrete(meta.get(field_name, ""), allow_na=field_name in {"commits documentais", "divergencias da auditoria"}):
+            result.error("invalid-audit-reexecution", f"Independent audit field {field_name!r} is missing.")
+    executor = _plain(meta.get("executor", ""))
+    auditor = _plain(meta.get("auditor independente", ""))
+    if executor and executor.casefold() == auditor.casefold():
+        result.error("self-audit-not-independent", "Executor and independent auditor must be distinct.")
+    for command in commands.values():
+        if command.evidence_type != "AUDIT_REEXECUTION":
+            continue
+        if command.actor.casefold() in {"", executor.casefold()}:
+            result.error("self-audit-not-independent", "Audit reexecution actor is not independent.", command.line)
+        if command.actor.casefold() != auditor.casefold():
+            result.error("invalid-audit-reexecution", "Audit reexecution actor does not match the declared auditor.", command.line)
+
+
+def _validate_document_governance_v2(text: str, meta: dict[str, str], result: ValidationResult) -> None:
+    inventory = _find_table(text, "documento", "classificacao", "autoridade", "acao", "descoberto por")
+    expected = ("Documento", "Classificacao", "Autoridade", "Acao", "Descoberto por")
+    if inventory is None or not _closed_table_schema(inventory, expected):
+        result.error("incomplete-document-inventory", "Harness v2 requires the reconciled documentation inventory.")
+        return
+    columns = {
+        "document": _column(inventory, "Documento"),
+        "classification": _column(inventory, "Classificacao"),
+        "authority": _column(inventory, "Autoridade"),
+        "action": _column(inventory, "Acao"),
+    }
+    documents: dict[str, str] = {}
+    for line, row in enumerate(inventory.rows, inventory.line + 2):
+        document = _plain(row[columns["document"]])  # type: ignore[index]
+        classification = _plain(row[columns["classification"]]).upper()  # type: ignore[index]
+        authority = _plain(row[columns["authority"]]).upper()  # type: ignore[index]
+        action = _plain(row[columns["action"]]).upper()  # type: ignore[index]
+        if classification not in DOCUMENT_CLASSES or authority not in DOCUMENT_AUTHORITIES:
+            result.error("incomplete-document-inventory", "Documentation inventory uses an invalid closed value.", line)
+            continue
+        document_key = document.casefold()
+        if document_key in documents:
+            result.error("duplicate-document-inventory", "Documentation inventory repeats a normalized document path.", line)
+            continue
+        documents[document_key] = classification
+        if classification == "CONGELADO" and authority == "GENERIC_TEMPLATE" and action in {"SOBRESCREVER", "ATUALIZAR"}:
+            result.error("frozen-document-overwrite-risk", "A generic template cannot overwrite a frozen document.", line)
+
+    discovered = _find_table(text, "documento", "fonte de descoberta")
+    if discovered is None:
+        result.error("incomplete-document-inventory", "Document discovery table is required.")
+    else:
+        document_col = _column(discovered, "Documento")
+        for line, row in enumerate(discovered.rows, discovered.line + 2):
+            document = _plain(row[document_col]).casefold()  # type: ignore[index]
+            if document not in documents:
+                result.error("incomplete-document-inventory", "A discovered document is absent from the reconciled inventory.", line)
+
+    current_status = _plain(meta.get("fonte de status atual", "")).casefold()
+    if not current_status or current_status not in documents:
+        result.error("historical-status-confusion", "Current status source is absent from the documentation inventory.")
+    elif documents[current_status] != "VIGENTE":
+        result.error("historical-status-confusion", "Historical documentation cannot be used as current status.")
+
+
 def validate_cli_audit(path: str | Path) -> ValidationResult:
     audit_path = Path(path).expanduser().absolute()
     result = ValidationResult(audit_path)
     text = _semantic_file(audit_path, result)
     meta = _metadata(text)
+    version_value = _plain(meta.get("harness version", "1"))
+    if version_value not in {"1", "2"} or not version_value.isascii():
+        result.error("invalid-harness-version", "Harness version must be ASCII 1 or 2.")
+        version_value = "1"
     for label in sorted(_duplicate_metadata_labels(text)):
         result.error("duplicate-audit-field", f"Audit metadata label {label!r} is duplicated.")
     required_context = (
@@ -334,8 +843,15 @@ def validate_cli_audit(path: str | Path) -> ValidationResult:
     except ValueError:
         result.error("invalid-audit-date", "Audit date must use ISO YYYY-MM-DD.")
 
-    commands = _parse_commands(text, result)
-    declared_requirements = set(re.findall(r"\b(?:REQ|NFR)-\d{3}\b", _plain(meta.get("requisitos/nfrs", ""))))
+    commands = _parse_commands_v2(text, result) if version_value == "2" else _parse_commands(text, result)
+    if version_value == "2":
+        _validate_preflight_v2(text, commands, result)
+        _validate_horizons_v2(meta, commands, result)
+        _validate_preview_v2(text, commands, result)
+        _validate_tdd_v2(meta, result)
+        _validate_independent_audit_v2(meta, commands, result)
+        _validate_document_governance_v2(text, meta, result)
+    declared_requirements = set(re.findall(r"\b(?:REQ|NFR)-[0-9]{3}\b", _plain(meta.get("requisitos/nfrs", ""))))
     _validate_traceability(text, commands, declared_requirements, result)
     structured_gaps = _parse_structured_gaps(text, result)
     cycle_gaps = _validate_cycle_close(meta, result)

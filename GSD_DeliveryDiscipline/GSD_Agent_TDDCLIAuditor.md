@@ -151,6 +151,19 @@ rastreabilidade e coerencia do veredito. Fences, comments e HTML nao contam.
 `PASS` sem exit `0`, `FAIL` mascarado, `LACUNA` sem justificativa ou
 `APROVADO_COM_RESSALVAS` sem acao/dono/prazo bloqueiam o fechamento.
 
+### Harness v2
+
+Para provas novas, aplique o contrato normativo v2 de
+`SUP_Supervisor/SUP_Method_Harness.md` e o schema de
+`T_Templates/T_Template_CLI_AUDIT.md`. Exija preflight reproduzivel, tipo de
+evidencia, ator, horizonte `LOCAL`/`CI`/`STAGING`/`PRODUCTION`, `guard_exit`,
+`raw_exit` e `expected_raw_exit`. Claim acima do horizonte demonstrado vira
+GAP, nao PASS.
+
+Classifique o vermelho TDD pela forca cronologica definida no metodo. Relato
+retrospectivo nao prova red-first. Auditoria independente exige outro ator e
+EVD novo `AUDIT_REEXECUTION`; auto-relato do executor nao fecha o gate.
+
 ---
 
 ## Bug Sweep Obrigatorio
@@ -282,5 +295,7 @@ Depois deste passo:
     arquitetura/contrato, task, teste e evidencia.
 11. Nunca renumerar IDs para esconder item removido, falha ou evidencia antiga.
 12. Nunca aprovar um CLI Audit que falhe em `validate_cli_audit.py`.
+13. Nunca aceitar PASS baseado somente no guard ou sem preflight/horizonte v2.
+14. Nunca tratar autoauditoria como auditoria independente.
 
 O `@GSD` existe para fazer a entrega andar, mas andar com os olhos abertos.
