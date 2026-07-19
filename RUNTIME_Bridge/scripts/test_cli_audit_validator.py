@@ -96,14 +96,17 @@ def audit_v2(
     executor: str = "executor",
     auditor: str = "auditor-independente",
     current_status_source: str = "STATUS.md",
+    include_preview: bool = True,
 ) -> str:
     commands = command_rows or """| 1 | EVD-001 | ASSERT_POSITIVA | executor | LOCAL | python -m unittest | . | executar testes | 0 | 0 | 0 | PASS | testes aprovados | N/A | N/A |
 | 2 | EVD-002 | AUDIT_REEXECUTION | auditor-independente | LOCAL | python -m unittest | . | reexecutar testes | 0 | 0 | 0 | PASS | reexecucao independente aprovada | EVD-001 | ASSERT_POSITIVA |"""
-    commands += "\n| 90 | EVD-090 | PREVIEW_STEP | executor | LOCAL | check readiness | . | validar readiness | 0 | 0 | 0 | PASS | readiness comprovada | N/A | N/A |"
-    commands += "\n| 91 | EVD-091 | CLEANUP | executor | LOCAL | stop preview | . | limpar preview | 0 | 0 | 0 | PASS | PROCESSO_AUSENTE | N/A | N/A |"
+    if include_preview:
+        commands += "\n| 90 | EVD-090 | PREVIEW_STEP | executor | LOCAL | check readiness | . | validar readiness | 0 | 0 | 0 | PASS | readiness comprovada | N/A | N/A |"
+        commands += "\n| 91 | EVD-091 | CLEANUP | executor | LOCAL | stop preview | . | limpar preview | 0 | 0 | 0 | PASS | PROCESSO_AUSENTE | N/A | N/A |"
     traces = trace_rows or "| REQ-001 | MOD-001 / CON-001 | TASK-001 | TEST-001 | EVD-001 / EVD-002 | PROVADO |"
-    traces += "\n| REQ-001 | MOD-001 / CON-001 | TASK-001 | TEST-090 | EVD-090 | PROVADO |"
-    traces += "\n| REQ-001 | MOD-001 / CON-001 | TASK-001 | TEST-091 | EVD-091 | PROVADO |"
+    if include_preview:
+        traces += "\n| REQ-001 | MOD-001 / CON-001 | TASK-001 | TEST-090 | EVD-090 | PROVADO |"
+        traces += "\n| REQ-001 | MOD-001 / CON-001 | TASK-001 | TEST-091 | EVD-091 | PROVADO |"
     preflight = preflight_rows or "| Node | Windows | PowerShell | 24.0.0 | 24.0.0 | node.exe | toolchain-node-priority-1 | pnpm-10 | COMPATIVEL |"
     envs = env_rows or "| VITE_API_URL | manifest | build | PRESENTE | ANTES_BUILD |"
     preview = preview_rows or """| BUILD | EVD-090 | PASS | artefato criado |
@@ -129,6 +132,13 @@ def audit_v2(
 | TEMPLATE.md | lista inicial |
 | STATUS.md | lista inicial |
 | README.md | descoberta por arquivos |"""
+    preview_section = f"""## Ciclo Preview
+
+| Etapa | Evidencia | Resultado | Detalhe |
+|---|---|---|---|
+{preview}
+
+""" if include_preview or preview_rows is not None else ""
     return f"""# CLI Audit Harness
 
 ## Contexto
@@ -173,12 +183,7 @@ def audit_v2(
 |---:|---|---|---|---|---|---|---|---:|---:|---:|---|---|---|---|
 {commands}
 
-## Ciclo Preview
-
-| Etapa | Evidencia | Resultado | Detalhe |
-|---|---|---|---|
-{preview}
-
+{preview_section}
 ## Inventario Documental
 
 | Documento | Classificacao | Autoridade | Acao | Descoberto por |
@@ -495,6 +500,58 @@ class CLIAuditValidatorV2Cases(unittest.TestCase):
             command_rows="| 1 | EVD-001 | python -m unittest | . | executar testes | 0 | PASS | testes aprovados |",
             trace_rows="| REQ-001 | MOD-001 / CON-001 | TASK-001 | TEST-001 | EVD-001 | PROVADO |",
         ))
+        self.assertTrue(checked.ok, [issue.to_dict() for issue in checked.errors])
+
+    def test_case_14_v2_without_preview_allows_generic_cleanup(self) -> None:
+        commands = """| 1 | EVD-001 | ASSERT_POSITIVA | executor | LOCAL | python -m unittest | . | executar testes | 0 | 0 | 0 | PASS | testes aprovados | N/A | N/A |
+| 2 | EVD-002 | CLEANUP | executor | LOCAL | docker compose down | . | limpar banco efemero | 0 | 0 | 0 | PASS | PROCESSO_AUSENTE | N/A | N/A |
+| 3 | EVD-003 | AUDIT_REEXECUTION | auditor-independente | LOCAL | python -m unittest | . | reexecutar testes | 0 | 0 | 0 | PASS | reexecucao independente aprovada | EVD-001 | ASSERT_POSITIVA |"""
+        traces = "| REQ-001 | MOD-001 / CON-001 | TASK-001 | TEST-001 | EVD-001 / EVD-002 / EVD-003 | PROVADO |"
+        checked = self.write(audit_v2(
+            command_rows=commands,
+            trace_rows=traces,
+            include_preview=False,
+        ))
+        self.assertTrue(checked.ok, [issue.to_dict() for issue in checked.errors])
+
+    def test_case_15_preview_step_without_lifecycle_is_rejected(self) -> None:
+        commands = """| 1 | EVD-001 | PREVIEW_STEP | executor | LOCAL | check readiness | . | validar readiness | 0 | 0 | 0 | PASS | readiness comprovada | N/A | N/A |
+| 2 | EVD-002 | AUDIT_REEXECUTION | auditor-independente | LOCAL | check readiness | . | reexecutar readiness | 0 | 0 | 0 | PASS | reexecucao independente | EVD-001 | PREVIEW_STEP |"""
+        traces = "| REQ-001 | MOD-001 / CON-001 | TASK-001 | TEST-001 | EVD-001 / EVD-002 | PROVADO |"
+        body = audit_v2(command_rows=commands, trace_rows=traces, include_preview=False)
+        self.assertIn("incomplete-preview-lifecycle", self.codes(body))
+
+    def test_case_16_cleanup_143_without_lifecycle_is_rejected(self) -> None:
+        commands = """| 1 | EVD-001 | ASSERT_POSITIVA | executor | LOCAL | check assertion | . | validar assertion | 0 | 0 | 0 | PASS | assertion comprovada | N/A | N/A |
+| 2 | EVD-002 | CLEANUP | executor | LOCAL | stop process | . | cleanup deliberado | 0 | 143 | 143 | PASS | DELIBERADO; PROCESSO_AUSENTE | N/A | N/A |
+| 3 | EVD-003 | AUDIT_REEXECUTION | auditor-independente | LOCAL | check assertion | . | reexecutar assertion | 0 | 0 | 0 | PASS | reexecucao independente | EVD-001 | ASSERT_POSITIVA |"""
+        traces = "| REQ-001 | MOD-001 / CON-001 | TASK-001 | TEST-001 | EVD-001 / EVD-002 / EVD-003 | PROVADO |"
+        body = audit_v2(command_rows=commands, trace_rows=traces, include_preview=False)
+        self.assertIn("incomplete-preview-lifecycle", self.codes(body))
+
+    def test_case_17_malformed_preview_section_is_rejected(self) -> None:
+        body = audit_v2(include_preview=False).replace(
+            "## Inventario Documental",
+            """## Ciclo Preview
+
+| Etapa | Evidencia | Resultado |
+|---|---|---|
+| BUILD | EVD-001 | PASS |
+
+## Inventario Documental""",
+        )
+        self.assertIn("incomplete-preview-lifecycle", self.codes(body))
+
+    def test_case_18_preview_heading_with_closing_hashes_is_rejected_without_lifecycle(self) -> None:
+        body = audit_v2(include_preview=False).replace(
+            "## Inventario Documental",
+            "## Ciclo Preview ##\n\n## Inventario Documental",
+        )
+        self.assertIn("incomplete-preview-lifecycle", self.codes(body))
+
+    def test_case_19_complete_preview_with_closing_hashes_is_valid(self) -> None:
+        body = audit_v2().replace("## Ciclo Preview", "## Ciclo Preview ##")
+        checked = self.write(body)
         self.assertTrue(checked.ok, [issue.to_dict() for issue in checked.errors])
 
     def test_v1_semantically_negative_without_raw_exit_is_rejected(self) -> None:

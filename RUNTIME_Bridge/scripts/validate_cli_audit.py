@@ -680,7 +680,23 @@ def _validate_horizons_v2(meta: dict[str, str], commands: dict[str, CommandEvide
 
 
 def _validate_preview_v2(text: str, commands: dict[str, CommandEvidence], result: ValidationResult) -> None:
-    table = _find_table(text, "etapa", "evidencia", "resultado", "detalhe")
+    preview_heading = re.search(
+        r"(?im)^[ \t]{0,3}#{2,6}[ \t]+Ciclo Preview(?:[ \t]+#+)?[ \t]*\r?$",
+        text,
+    )
+    preview_scope = text
+    if preview_heading is not None:
+        remainder = text[preview_heading.end():]
+        next_heading = re.search(r"(?m)^[ \t]{0,3}#{1,6}[ \t]+", remainder)
+        preview_scope = remainder[:next_heading.start() if next_heading else None].strip()
+    table = _find_table(preview_scope, "etapa", "evidencia", "resultado", "detalhe")
+    has_preview_step = any(item.evidence_type == "PREVIEW_STEP" for item in commands.values())
+    has_deliberate_process_cleanup = any(
+        item.evidence_type == "CLEANUP" and _numeric_exit(item.raw_exit) == 143
+        for item in commands.values()
+    )
+    if not (preview_heading is not None or table is not None or has_preview_step or has_deliberate_process_cleanup):
+        return
     if table is None:
         result.error("incomplete-preview-lifecycle", "Harness v2 requires a preview lifecycle table.")
         return
