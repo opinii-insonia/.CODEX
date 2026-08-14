@@ -56,7 +56,11 @@ MAX_AUDIT_LINES = 5_000
 MAX_AUDIT_TABLES = 64
 MAX_TABLE_ROWS = 512
 MAX_CELL_CHARS = 4_096
-ASCII_EVIDENCE_RE = re.compile(r"EVD-[0-9]{3}")
+# GAP-731: tres digitos davam 900 identificadores, e o Opinii+ chegou a 14 livres
+# em 2026-08-14. Passa a aceitar TRES OU QUATRO, e nao quatro no lugar de tres:
+# trocar a largura invalidaria de uma vez todo artefato ja publicado, que e o
+# oposto do que se quer de um validador de evidencia historica.
+ASCII_EVIDENCE_RE = re.compile(r"EVD-[0-9]{3,4}")
 UNSAFE_CODEPOINTS = {
     0x061C,
     0x200E,
@@ -466,7 +470,11 @@ def _validate_traceability(
         requirement = _plain(row[requirement_col])  # type: ignore[index]
         requirement_ids = set(re.findall(r"\b(?:REQ|AC|NFR)-[0-9]{3}\b", requirement))
         seen_requirements.update(requirement_ids & declared_requirements)
-        evidence_ids = set(re.findall(r"EVD-[0-9]{3}", row[evidence_col]))  # type: ignore[index]
+        # REUSA a constante em vez de repetir o padrao. Ate o `GAP-731` este
+        # literal era uma SEGUNDA copia da largura do identificador, e a largura
+        # e a mesma verdade: trocar so uma faria ID novo passar na tabela de
+        # comandos e sumir da rastreabilidade, sem erro nenhum.
+        evidence_ids = set(ASCII_EVIDENCE_RE.findall(row[evidence_col]))  # type: ignore[index]
         outcome = _plain(row[outcome_col]).upper()  # type: ignore[index]
         if not requirement_ids:
             result.error("invalid-traceability-requirement", f"Traceability row lacks a requirement ID: {requirement!r}.", line)
